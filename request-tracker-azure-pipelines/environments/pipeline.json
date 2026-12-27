@@ -1,0 +1,5 @@
+{
+  "organization": "https://dev.azure.com/your-organization",
+  "project": "your-project",
+  "pipelineId": 1
+}

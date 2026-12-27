@@ -1,0 +1,83 @@
+# One stage: the same sealed bundle, that stage's config and that stage's identity.
+parameters:
+  - { name: stage, type: string }
+  - { name: title, type: string }
+  - { name: dependsOn, type: string }
+  - { name: rollbackRunId, type: number }
+  - { name: deployAs, type: string, values: [person, servicePrincipal] }
+
+stages:
+  - stage: ${{ parameters.stage }}
+    displayName: ${{ parameters.title }}
+    dependsOn: ${{ parameters.dependsOn }}
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: deploy
+        displayName: ${{ iif(eq(parameters.deployAs, 'person'), 'Check the bundle, config and list', 'Check and deploy') }}
+        environment: rt-${{ parameters.stage }}
+        timeoutInMinutes: 20
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: none
+                - download: none
+                # The self-hosted agent keeps this folder between runs, so old files would mix in.
+                - script: rm -rf "$(Pipeline.Workspace)/release"
+                  displayName: Start with an empty release folder
+                - task: DownloadPipelineArtifact@2
+                  displayName: Fetch the sealed bundle
+                  inputs:
+                    artifact: release
+                    path: $(Pipeline.Workspace)/release
+                    ${{ if ne(parameters.rollbackRunId, 0) }}:
+                      source: specific
+                      project: $(System.TeamProjectId)
+                      pipeline: $(System.DefinitionId)
+                      runVersion: specific
+                      runId: ${{ parameters.rollbackRunId }}
+                - task: UseNode@1
+                  displayName: Node 24
+                  inputs: { version: 24.x }
+                - script: npm run build
+                  displayName: Check the bundle is the one that was tested
+                  workingDirectory: $(Pipeline.Workspace)/release
+                - task: AzureCLI@2
+                  displayName: Check the list and config as sp-rt-${{ parameters.stage }}
+                  inputs:
+                    azureSubscription: sc-rt-${{ parameters.stage }}
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+                      GRAPH_TOKEN="$(az account get-access-token --resource https://graph.microsoft.com --query accessToken -o tsv)" \
+                        node scripts/check-list.mjs ${{ parameters.stage }}
+                      node scripts/use-stage.mjs ${{ parameters.stage }}
+                    workingDirectory: $(Pipeline.Workspace)/release
+                - ${{ if eq(parameters.deployAs, 'servicePrincipal') }}:
+                    - script: npm ci --no-audit --no-fund --prefer-offline
+                      displayName: Install the ms CLI
+                      workingDirectory: $(Pipeline.Workspace)/release
+                    - task: AzureCLI@2
+                      displayName: Deploy as sp-rt-${{ parameters.stage }}
+                      inputs:
+                        azureSubscription: sc-rt-${{ parameters.stage }}
+                        scriptType: bash
+                        scriptLocation: inlineScript
+                        inlineScript: bash scripts/deploy-stage.sh ${{ parameters.stage }}
+                        workingDirectory: $(Pipeline.Workspace)/release
+                        addSpnToEnvironment: true
+
+      - ${{ if eq(parameters.deployAs, 'person') }}:
+          - job: person
+            displayName: Deploy from your PC
+            dependsOn: deploy
+            pool: server
+            timeoutInMinutes: 1440
+            steps:
+              - task: ManualValidation@1
+                displayName: Wait for the deploy
+                inputs:
+                  notifyUsers: ''
+                  instructions: 'Run: npm run release -- $(Build.BuildId) ${{ parameters.stage }}'
+                  onTimeout: reject

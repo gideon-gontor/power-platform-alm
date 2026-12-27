@@ -1,0 +1,17 @@
+{
+  "dev": {
+    "appId": "11111111-aaaa-4aaa-8aaa-111111111111",
+    "environmentId": "11111111-bbbb-4bbb-8bbb-111111111111",
+    "siteUrl": "https://contoso.sharepoint.com/sites/rt-dev"
+  },
+  "test": {
+    "appId": "22222222-aaaa-4aaa-8aaa-222222222222",
+    "environmentId": "22222222-bbbb-4bbb-8bbb-222222222222",
+    "siteUrl": "https://contoso.sharepoint.com/sites/rt-test"
+  },
+  "prod": {
+    "appId": "33333333-aaaa-4aaa-8aaa-333333333333",
+    "environmentId": "33333333-bbbb-4bbb-8bbb-333333333333",
+    "siteUrl": "https://contoso.sharepoint.com/sites/rt-prod"
+  }
+}

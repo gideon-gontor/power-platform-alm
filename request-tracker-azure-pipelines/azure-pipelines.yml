@@ -1,0 +1,57 @@
+# Pull requests run Check only. A merge to main builds once and sends that bundle to Dev, Test and,
+# after approval on the sc-rt-prod service connection, Prod. To roll back, run this pipeline by hand
+# with the run ID of an earlier release.
+trigger:
+  branches: { include: [main] }
+  paths: { exclude: [docs, README.md] }
+pr: none   # Azure Repos uses a branch policy for pull requests
+
+# person: each stage waits for `npm run release` on a PC with an ms sign-in.
+# servicePrincipal: fully automatic. Refused by Microsoft's service today (403, issue 67 in
+# microsoft/Copilot-Managed-Runtime). Change this one line when that is fixed.
+variables:
+  deployAs: person
+
+parameters:
+  - name: rollbackRunId
+    displayName: Roll back to run ID (0 = normal release)
+    type: number
+    default: 0
+
+pool:
+  name: Default
+
+stages:
+  - stage: check
+    displayName: Check and build
+    jobs:
+      - job: build
+        displayName: Lint, test, build once
+        timeoutInMinutes: 15
+        steps:
+          - checkout: self
+            clean: true
+          - task: UseNode@1
+            displayName: Node 24
+            inputs: { version: 24.x }
+          - script: npm ci --no-audit --no-fund --prefer-offline
+            displayName: Install
+          - script: npm run lint
+            displayName: Lint
+          - script: npm test
+            displayName: Tests, including stage isolation
+          - ${{ if eq(parameters.rollbackRunId, 0) }}:
+              - script: npm run build && node scripts/seal-release.mjs "$(Build.SourceVersion)"
+                displayName: Build and seal the bundle
+              - script: mkdir -p "$(Build.ArtifactStagingDirectory)/release" && cp -r dist release.json environments scripts package.json package-lock.json "$(Build.ArtifactStagingDirectory)/release/"
+                displayName: Stage the bundle
+              - publish: $(Build.ArtifactStagingDirectory)/release
+                artifact: release
+                displayName: Publish the bundle
+
+  - template: azure-pipelines/deploy-stage.yml
+    parameters: { stage: dev, title: Dev, dependsOn: check, rollbackRunId: '${{ parameters.rollbackRunId }}', deployAs: '${{ variables.deployAs }}' }
+  - template: azure-pipelines/deploy-stage.yml
+    parameters: { stage: test, title: Test, dependsOn: dev, rollbackRunId: '${{ parameters.rollbackRunId }}', deployAs: '${{ variables.deployAs }}' }
+  - template: azure-pipelines/deploy-stage.yml
+    parameters: { stage: prod, title: Prod, dependsOn: test, rollbackRunId: '${{ parameters.rollbackRunId }}', deployAs: '${{ variables.deployAs }}' }
