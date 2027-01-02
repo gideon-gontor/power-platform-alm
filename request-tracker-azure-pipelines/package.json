@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "stage:dev": "node scripts/use-stage.mjs dev",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "check-live": "node scripts/check-live.mjs"
   },
   "dependencies": {
     "@microsoft/cmr-apps": "^1.0.0",
@@ -29,6 +30,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.6.0",
+    "playwright-core": "1.66.1",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.59.2",
     "vite": "^8.0.12",

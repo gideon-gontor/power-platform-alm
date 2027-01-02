@@ -5,16 +5,18 @@ import { findDeployApproval } from './waiting-stage.mjs';
 
 const AZURE_DEVOPS_RESOURCE = '499b84ac-1321-427f-aa17-267ca6975798';
 
+const azToken = () =>
+  execSync(`az account get-access-token --resource ${AZURE_DEVOPS_RESOURCE} --query accessToken -o tsv`, {
+    encoding: 'utf8',
+  }).trim();
+
 /**
- * Opens a small Azure DevOps client signed in as the current `az` user.
+ * Opens a small Azure DevOps client.
  * @param {string} configPath environments/pipeline.json.
+ * @param {string} [token] Access token. Defaults to the current `az` user's.
  */
-export function openPipeline(configPath) {
+export function openPipeline(configPath, token = azToken()) {
   const { organization, project, pipelineId } = JSON.parse(readFileSync(configPath, 'utf8'));
-  const token = execSync(
-    `az account get-access-token --resource ${AZURE_DEVOPS_RESOURCE} --query accessToken -o tsv`,
-    { encoding: 'utf8' },
-  ).trim();
 
   async function call(method, path, body) {
     const url = path.startsWith('https:') ? path : `${organization}/${project}/_apis/${path}`;
@@ -53,6 +55,15 @@ export function openPipeline(configPath) {
         await call('GET', `build/builds/${runId}/artifacts?artifactName=release&api-version=7.1`)
       ).json();
       return Buffer.from(await (await call('GET', artifact.resource.downloadUrl)).arrayBuffer());
+    },
+    /** Pauses and approvals that have been answered, with their comments. */
+    async getApproved() {
+      const path = 'pipelines/approvals?state=approved&$expand=steps&top=200&api-version=7.1';
+      return (await (await call('GET', path)).json()).value;
+    },
+    /** Adds a status to a commit. Azure DevOps keeps the earlier ones, so this builds up a history. */
+    async addCommitStatus(repositoryId, commit, status) {
+      await call('POST', `git/repositories/${repositoryId}/commits/${commit}/statuses?api-version=7.1`, status);
     },
     /** Resumes the stage whose pause asks for exactly this deploy. */
     async resume(runId, stage, comment) {

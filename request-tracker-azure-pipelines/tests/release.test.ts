@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkColumns } from '../scripts/shared/columns.mjs';
+import { changedLiveFiles } from '../scripts/shared/live-files.mjs';
+import { assertLiveChecked, lastDeployedRun, liveComment } from '../scripts/shared/live-record.mjs';
 import { sealRelease, verifyRelease } from '../scripts/shared/release.mjs';
 import { assertOtherSitesRefused } from '../scripts/shared/site-access.mjs';
 import { assertStageWaiting, findDeployApproval } from '../scripts/shared/waiting-stage.mjs';
@@ -124,5 +126,63 @@ describe('deploying a waiting stage', () => {
     expect(() => findDeployApproval(pending, 42, 'prod')).toThrow(
       expect.objectContaining({ code: 'PAUSE_NOT_FOUND' }),
     );
+  });
+});
+
+describe('live files', () => {
+  const sealed = { 'index.html': 'aaa', 'assets/app.js': 'bbb' };
+
+  it('GIVEN the live app serves the sealed files WHEN compared THEN nothing is listed', () => {
+    expect(changedLiveFiles(sealed, { ...sealed })).toEqual([]);
+  });
+
+  it.each([
+    ['a different file', { ...sealed, 'assets/app.js': 'ccc' }],
+    ['a file that is not served', { ...sealed, 'assets/app.js': 'HTTP 404' }],
+    ['a file that was never read', { 'index.html': 'aaa' }],
+  ])('GIVEN %s WHEN compared THEN it is listed', (_case, live) => {
+    expect(changedLiveFiles(sealed, live)).toEqual(['assets/app.js']);
+  });
+});
+
+describe('record of the live check', () => {
+  const pause = (runId: number, stage: string, comment: string, lastModifiedOn = '2027-01-02T10:00:00Z') => ({
+    instructions: `Run: npm run release -- ${runId} ${stage}`,
+    lastModifiedOn,
+    steps: [{ comment }],
+  });
+  const checked = (stage: string) => liveComment('abcdef1234', stage);
+
+  it('GIVEN the release command resumed Prod WHEN confirmed THEN the stage passes', () => {
+    expect(() => assertLiveChecked([pause(42, 'prod', checked('prod'))], 42, 'prod')).not.toThrow();
+  });
+
+  it.each([
+    ['a Resume with no comment', pause(42, 'prod', '')],
+    ['a deploy without the live check', pause(42, 'prod', 'Deployed abcdef1 to prod')],
+    ['another run', pause(41, 'prod', checked('prod'))],
+    ['another stage', pause(42, 'test', checked('test'))],
+  ])('GIVEN %s WHEN confirmed THEN the stage fails', (_case, approval) => {
+    expect(() => assertLiveChecked([approval], 42, 'prod')).toThrow(expect.objectContaining({ code: 'LIVE_NOT_CHECKED' }));
+  });
+
+  it('GIVEN a stage was rerun WHEN confirmed THEN only the newest pause counts', () => {
+    const bare = (time: string) => pause(42, 'prod', '', time);
+    const good = pause(42, 'prod', checked('prod'), '2027-01-02T11:00:00Z');
+    expect(() => assertLiveChecked([bare('2027-01-02T10:00:00Z'), good], 42, 'prod')).not.toThrow();
+    expect(() => assertLiveChecked([good, bare('2027-01-02T12:00:00Z')], 42, 'prod')).toThrow(
+      expect.objectContaining({ code: 'LIVE_NOT_CHECKED' }),
+    );
+  });
+
+  it('GIVEN several releases WHEN asked for the last one THEN a bare Resume and other stages are skipped', () => {
+    const approved = [
+      pause(40, 'prod', checked('prod'), '2027-01-01T10:00:00Z'),
+      pause(41, 'prod', checked('prod'), '2027-01-02T10:00:00Z'),
+      pause(42, 'prod', '', '2027-01-03T10:00:00Z'),
+      pause(43, 'dev', checked('dev'), '2027-01-04T10:00:00Z'),
+    ];
+    expect(lastDeployedRun(approved, 'prod')).toBe(41);
+    expect(() => lastDeployedRun(approved, 'test')).toThrow(expect.objectContaining({ code: 'NO_RELEASE_FOUND' }));
   });
 });

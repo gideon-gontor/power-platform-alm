@@ -2,7 +2,7 @@
 
 An Azure DevOps pipeline for a Copilot Managed Runtime app. It builds once, seals the bundle with hashes and sends the same files to three separate apps. Each app has its own Power Platform environment, SharePoint site and service principal. Prod waits for an approval.
 
-The [article](https://gontor.co.uk/blog/copilot-managed-runtime-cicd-azure-devops/) explains the design and shows it running. I ran this pipeline on 23 December 2026 with ms CLI 1.2.1. The IDs and addresses in `environments` are placeholders, because mine only work in my demo tenant.
+The [article](https://gontor.co.uk/blog/copilot-managed-runtime-cicd-azure-devops/) explains the design and shows it running. I ran this pipeline on 23 December 2026 with ms CLI 1.2.1, and again on 2 January 2027 after adding the check on the live files. The IDs and addresses in `environments` are placeholders, because mine only work in my demo tenant.
 
 **One step is manual.** On that date Copilot Managed Runtime refused to deploy for a service principal, with a 403 ([issue 67](https://github.com/microsoft/Copilot-Managed-Runtime/issues/67)). So the pipeline pauses at each stage while a person runs one command. The fully automatic path is included, but it has never finished a deploy.
 
@@ -12,7 +12,7 @@ The [article](https://gontor.co.uk/blog/copilot-managed-runtime-cicd-azure-devop
 - An Azure DevOps project with a Linux build agent. The YAML uses the `Default` pool.
 - An Azure subscription, for the key vaults
 - Someone who can register apps in Microsoft Entra ID and grant admin consent
-- Node.js 24, the Azure CLI, and the ms CLI signed in as someone who can deploy the three apps
+- Node.js 24, Microsoft Edge, the Azure CLI, and the ms CLI signed in as someone who can deploy the three apps
 
 ## Set it up
 
@@ -79,13 +79,15 @@ npm test
 npm run build
 ```
 
-The tests cover the parts that stop a bad release: mixed-up stage configs, a changed bundle, a missing list column and a deploy before its approval.
+The tests cover the parts that stop a bad release: mixed-up stage configs, a changed bundle, a missing list column, a deploy before its approval, live files that differ from the bundle and a stage resumed by hand.
 
 ## Where things are
 
 - `azure-pipelines.yml` builds and seals the bundle. `azure-pipelines/deploy-stage.yml` is one stage, used three times.
 - `environments` has one app config per stage, and `stages.json` with what each stage is meant to use.
-- `scripts/release.mjs` deploys a waiting stage from your PC and resumes the pipeline.
+- `scripts/release.mjs` deploys a waiting stage from your PC, compares the live app's files with the bundle and resumes the pipeline.
+- `scripts/confirm-live.mjs` runs in the pipeline after each pause and fails a stage that was resumed by hand.
+- `scripts/check-live.mjs` compares a live app with its last release whenever you run it. It finds a deploy made straight from the CLI.
 - `scripts/shared` holds the checks.
 - `infra` and `scripts/azure` are the vaults and their secrets. Only the automatic path reads the secrets.
 - `src` is the app, the same one as in [power-platform-samples](https://github.com/gideon-gontor/power-platform-samples/tree/main/request-tracker) plus a count of high priority requests.

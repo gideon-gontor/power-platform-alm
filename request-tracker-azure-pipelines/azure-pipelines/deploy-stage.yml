@@ -81,3 +81,19 @@ stages:
                   notifyUsers: ''
                   instructions: 'Run: npm run release -- $(Build.BuildId) ${{ parameters.stage }}'
                   onTimeout: reject
+
+          # Resume is a button anyone with access can press, so check how this stage was resumed.
+          - job: confirm
+            displayName: Confirm the live files were checked
+            dependsOn: person
+            timeoutInMinutes: 5
+            steps:
+              - checkout: self
+                clean: true
+              - task: UseNode@1
+                displayName: Node 24
+                inputs: { version: 24.x }
+              - script: node scripts/confirm-live.mjs $(Build.BuildId) ${{ parameters.stage }}
+                displayName: Check the live result was recorded
+                env:
+                  AZURE_DEVOPS_TOKEN: $(System.AccessToken)
